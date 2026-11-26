@@ -1,0 +1,157 @@
+% Contenido generado a partir de tp/informe.md.
+
+\section{Ethereum · E6: Reentrancy}
+
+\subsection{¿Qué es la vulnerabilidad?}
+
+Un ataque de Reentrancy explota una vulnerabilidad en contratos los cuales dentro
+de una función realizan una llamada a otro contrato antes de actualizar su propio
+estado. Esto le permite al contrato llamado volver a llamar a la función y repetir
+acciones usando el mismo estado.
+
+% Diagrama oculto por espacio: se usa en las diapositivas.
+% \input{diagrama.tex}
+
+\subsection{¿Por qué es posible en el modelo de ejecución de Ethereum?}
+
+En Ethereum, los contratos pueden llamarse entre sí de forma síncrona. Al hacer
+una llamada externa, el contrato que llama cede temporalmente el control.
+Mientras esa llamada sigue pendiente, el contrato llamado puede volver a invocar
+al primero dentro de la misma transacción. Si el contrato original todavía no
+actualizó su estado, la llamada anidada puede usar los valores anteriores y
+permitir que una operación se ejecute más veces de las previstas.
+
+\subsection{Ejemplo mínimo en Solidity}
+
+Reproducimos, simplificado, el caso de Libertify (\textit{Mastering Ethereum}).
+Su vault recibe WETH, cambia una parte por USDT y le da a quien deposita
+participaciones proporcionales a lo que aportó: \texttt{shares = supply * value / nav}.
+Así, si el precio de WETH baja, la parte en USDT amortigua la pérdida.
+
+\textbf{El ataque original}
+(\href{https://polygonscan.com/address/0x089d9868b58eF37D5804281e106d9B7E71A4D05f\#code}{\textcolor{azul}{\underline{código en PolygonScan}}}).
+Para el swap, \codigo{deposit} llama al router de 1inch con un calldata que arma
+quien deposita, incluido el contrato que ejecuta el swap. El atacante pone ahí un
+contrato propio que vuelve a llamar a \codigo{deposit}. El depósito interno
+aumenta \codigo{totalSupply}, y el externo calcula sus participaciones con ese
+\codigo{supply} nuevo y el \codigo{nav} que había leído antes de la llamada, así
+que recibe de más.
+
+\textbf{Nuestra versión mínima} (\codigo{ethereum/src/LibertiVaultVulnerable.sol})
+usa precios fijos en lugar de un oráculo, mintea siempre para quien llama y, en
+vez del calldata de 1inch, recibe directamente el contrato que hace el swap (un
+\codigo{ISwapper}). El error se mantiene: \codigo{nav} se calcula antes de la
+llamada externa y \codigo{supply} se lee después, así que reentrando desde el
+swap un atacante puede mintearse participaciones de más.
+
+\subsection{Demostración con un test de Foundry}
+
+\textbf{Test:} \codigo{ethereum/test/LibertiVaultVulnerable.t.sol},\\
+función \codigo{test_Reentrancy_MinteaParticipacionesDeMas}.
+
+El atacante tiene USD 600 y hace dos depósitos de 0,2 WETH, el segundo reentrando
+desde \codigo{swap}. Al salir del fondo termina con \textbf{USD 608,57}: se roba
+USD 8,57 de los inversores que ya estaban. Si hiciera los mismos dos depósitos sin
+reentrar, uno después del otro, terminaría con \textbf{USD 600}, lo mismo que tenía.
+
+\subsection{Arreglo, verificación e impacto en el uso y el gas}
+
+\textbf{Código arreglado:} \codigo{ethereum/src/LibertiVaultFixed.sol}.
+
+\subsubsection{El arreglo}
+
+Agregamos un \textit{lock} (\codigo{nonReentrant}) en \codigo{deposit} y en
+\codigo{exit}. Es una variable que indica que hay una llamada en curso: al entrar
+a la función se verifica que esté libre, se toma, se ejecuta el cuerpo y al final
+se libera. Si mientras tanto alguien vuelve a entrar, el \codigo{require} falla y
+revierte toda la transacción, incluido el depósito externo.
+
+El resto del contrato queda igual. El lock va en las dos funciones porque
+comparten estado. Si solo protegiéramos \codigo{deposit}, un swapper malicioso que
+ya tenga participaciones podría llamar a \codigo{exit} durante el swap de otra
+persona. En ese momento el vault ya tiene los WETH de su depósito pero todavía no
+emitió las participaciones nuevas, así que el swapper se lleva parte de ese
+depósito y quien depositó recibe menos de lo que le corresponde.
+
+\subsubsection{Impacto en el uso}
+
+El lock prohíbe que, mientras el vault le cede el control al swapper, alguien
+vuelva a llamar a \codigo{deposit} o a \codigo{exit}. No encontramos un caso
+legítimo para eso: el swapper solo tiene que recibir WETH y entregar USDT.
+
+Como el lock es global, mientras está tomado bloquea a cualquier llamante, no solo
+a quien deposita. Pero en Ethereum las transacciones se ejecutan una después de
+otra, así que el lock solo afecta llamadas anidadas dentro de una misma
+transacción. Dos usuarios que depositan en transacciones distintas nunca se
+cruzan.
+
+\subsubsection{Impacto en el gas}
+
+Medido con \texttt{forge test -{}-gas-report}. El depósito es el de
+\codigo{test_DepositoNormal}: 0,2 WETH, sin reentrada, en un fondo que ya tiene
+participaciones.
+
+\begin{table}[H]
+\centering
+\setlength{\tabcolsep}{8pt}
+\renewcommand{\arraystretch}{1.25}
+\arrayrulecolor{linea}
+\begin{tabular}{P{30mm}R{26mm}R{26mm}R{38mm}}
+\rowcolor{azul}
+ & \color{white}\bfseries Vulnerable
+ & \color{white}\bfseries Arreglado
+ & \color{white}\bfseries Diferencia \\
+Deploy & 879.520 & 960.670 & +81.150 (+9,2\,\%) \\
+\midrule
+\codigo{deposit} & 88.758 & 104.417 & +15.659 (+17,6\,\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Resultados de Slither antes y después del arreglo}
+
+Corrimos Slither sobre las dos versiones. En ambas reporta exactamente lo mismo:
+
+\begin{itemize}
+  \item \codigo{reentrancy-benign} (severidad baja) en \codigo{_deposit}:
+    \codigo{totalSupply} y \codigo{balanceOf} se escriben después de la llamada
+    al swapper.
+  \item \codigo{arbitrary-send-erc20} (severidad alta) en \codigo{_userSwap}: el
+    \codigo{from} del \codigo{transferFrom} es el swapper, que elige quien llama.
+\end{itemize}
+
+Suponemos que la salida es idéntica porque \codigo{reentrancy-benign} no tiene en
+cuenta el modifier \codigo{nonReentrant}: probamos poner el lock también en
+\codigo{_deposit} y el resultado no cambió.
+
+\subsection{¿Tiene un análogo en Cardano?}
+
+En el modelo de Cardano, cada validador comprueba por su propia cuenta una
+transacción cuyos inputs y outputs ya están definidos. Si la transacción es
+válida, el ledger consume los inputs y crea los nuevos outputs. Como los
+validadores no se pueden llamar entre sí durante la ejecución, no puede ocurrir
+ninguna cadena de llamadas.
+
+\clearpage
+\section{Cardano · C4: Minting policy que no valida el token name ni la cantidad}
+
+\subsection{¿Qué es la vulnerabilidad?}
+\wip{Pendiente.}
+
+\subsection{¿Por qué es posible en el modelo de ejecución de Cardano?}
+\wip{Pendiente.}
+
+\subsection{Ejemplo mínimo en Aiken}
+\wip{Pendiente.}
+
+\subsection{Demostración con un test de Aiken}
+\wip{Pendiente.}
+
+\subsection{Arreglo, verificación e impacto en el uso y las ExUnits}
+\wip{Pendiente.}
+
+\subsection{Resultados de las herramientas antes y después del arreglo}
+\wip{Pendiente.}
+
+\subsection{¿Tiene un análogo en Ethereum?}
+\wip{Pendiente.}

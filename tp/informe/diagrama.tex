@@ -1,0 +1,68 @@
+% Diagrama de secuencia del ataque de reentrancy sobre el Vault vulnerable de clase.
+% Las notas de estado de A van a la izquierda de su línea de vida y las de B a la
+% derecha, para que no tapen las barras de activación.
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    x=0.85cm, y=0.68cm,
+    font=\footnotesize,
+    cabecera/.style={rectangle, fill=azul, text=white, align=center,
+      text width=3.9cm, minimum height=1.2cm, inner sep=3pt, font=\footnotesize},
+    nota/.style={rectangle, fill=fondo, draw=linea, align=left,
+      text width=3.2cm, inner sep=3pt, font=\scriptsize},
+    notafinal/.style={nota, draw=azul, thick},
+    vida/.style={gris, dashed, line width=0.5pt},
+    activa/.style={fill=white, draw=azul, line width=0.6pt},
+    llamada/.style={azul, line width=0.6pt, -{Stealth[length=2mm]}},
+    retorno/.style={azul, line width=0.7pt, dashed, -{Stealth[length=2mm]}},
+    etiqueta/.style={above=-2pt, text=black, font=\footnotesize},
+  ]
+  \def\xA{4.6}
+  \def\xB{12.8}
+  \def\fin{-15.2}
+
+  % Cabeceras y líneas de vida
+  \node[cabecera, anchor=north] (A) at (\xA,0.45)
+    {\textbf{Contrato A (Vault)}\\ Balance = 1 ETH\\ \texttt{balances[B]} = 0 ETH};
+  \node[cabecera, anchor=north] (B) at (\xB,0.45)
+    {\textbf{Contrato B (atacante)}\\ Balance = 1 ETH};
+  \draw[vida] (A.south) -- (\xA,\fin);
+  \draw[vida] (B.south) -- (\xB,\fin);
+
+  % Barras de activación (las anidadas van corridas a la derecha)
+  \draw[activa] ({\xA-0.15},-2.2) rectangle ({\xA+0.15},-3.6);   % deposit
+  \draw[activa] ({\xA-0.15},-4.9) rectangle ({\xA+0.15},-13.7);  % withdraw 1ª
+  \draw[activa] ({\xA},-7.3)      rectangle ({\xA+0.3},-11.3);   % withdraw 2ª
+  \draw[activa] ({\xB-0.15},-5.7) rectangle ({\xB+0.15},-12.1);  % receive 1ª
+  \draw[activa] ({\xB},-8.1)      rectangle ({\xB+0.3},-9.7);    % receive 2ª
+
+  % Mensajes
+  \draw[llamada] (\xB,-2.2)        -- node[etiqueta]{\texttt{deposit()} con 1 ETH}            ({\xA+0.15},-2.2);
+  \draw[retorno] ({\xA+0.15},-3.6) -- node[etiqueta]{Termina el depósito}                     (\xB,-3.6);
+  \draw[llamada] (\xB,-4.9)        -- node[etiqueta]{\texttt{withdraw()} (1ª llamada)}        ({\xA+0.15},-4.9);
+  \draw[llamada] ({\xA+0.15},-5.7) -- node[etiqueta]{\texttt{call} con 1 ETH}                 ({\xB-0.15},-5.7);
+  \draw[llamada] ({\xB-0.15},-7.3) -- node[etiqueta]{\texttt{withdraw()} (2ª llamada, reentrada)} ({\xA+0.3},-7.3);
+  \draw[llamada] ({\xA+0.3},-8.1)  -- node[etiqueta]{\texttt{call} con 1 ETH}                 (\xB,-8.1);
+  \draw[retorno] (\xB,-9.7)        -- node[etiqueta]{Termina \texttt{receive()} (2ª)}         ({\xA+0.3},-9.7);
+  \draw[retorno] ({\xA+0.3},-11.3) -- node[etiqueta]{Termina \texttt{withdraw()} (2ª)}        ({\xB-0.15},-11.3);
+  \draw[retorno] ({\xB-0.15},-12.1)-- node[etiqueta]{Termina \texttt{receive()} (1ª)}         ({\xA+0.15},-12.1);
+  \draw[retorno] ({\xA+0.15},-13.7)-- node[etiqueta]{Termina \texttt{withdraw()} (1ª)}        (\xB,-13.7);
+
+  % Estado de A (a la izquierda)
+  \def\notaA#1#2{\node[nota, anchor=north east] at ({\xA-0.4},#1) {#2};}
+  \notaA{-2.4}{Balance = 2 ETH\\ \texttt{balances[B]} = 1 ETH}
+  \notaA{-5.9}{Balance = 1 ETH\\ \texttt{balances[B]} = 1 ETH}
+  \notaA{-8.3}{Balance = 0 ETH\\ \texttt{balances[B]} = 1 ETH}
+  \notaA{-9.9}{Balance = 0 ETH\\ \texttt{balances[B]} = 0 ETH}
+  \notaA{-12.3}{Balance = 0 ETH\\ \texttt{balances[B]} = 0 ETH}
+  \node[notafinal, anchor=north east] at ({\xA-0.4},-13.9)
+    {Balance = 0 ETH\\ \texttt{balances[B]} = 0 ETH};
+
+  % Estado de B (a la derecha)
+  \def\notaB#1#2{\node[nota, anchor=north west] at ({\xB+0.55},#1) {#2};}
+  \notaB{-3.8}{Balance = 0 ETH}
+  \notaB{-5.9}{Balance = 1 ETH}
+  \notaB{-8.3}{Balance = 2 ETH}
+  \node[notafinal, anchor=north west] at ({\xB+0.55},-13.9) {\textbf{Balance = 2 ETH}};
+\end{tikzpicture}
+\end{figure}

@@ -68,6 +68,13 @@
   morecomment=[s]{/*}{*/},
   morestring=[b]",
 }
+\lstdefinelanguage{Aiken}{
+  morekeywords={pub,type,validator,fn,let,when,is,if,else,expect,fail,test,via,
+    use,True,False,and,or},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]",
+}
 \lstset{
   basicstyle=\ttfamily\small,
   keywordstyle=\color{azul}\bfseries,
@@ -86,6 +93,9 @@
   showstringspaces=false,
   tabsize=4,
   upquote=true,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ó}{{\'O}}1 {ü}{{\"u}}1,
+  breaklines=true,
+  postbreak=\mbox{\textcolor{gris}{$\hookrightarrow$}\space},
 }
 % Salida de herramientas: más chica y con corte de línea.
 \lstdefinestyle{salida}{

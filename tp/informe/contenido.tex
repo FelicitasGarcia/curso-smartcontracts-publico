@@ -134,24 +134,158 @@ ninguna cadena de llamadas.
 
 \clearpage
 \section{Cardano · C4: Minting policy que no valida el token name ni la cantidad}
+\lstset{basicstyle=\ttfamily\footnotesize,aboveskip=4pt,belowskip=2pt}
 
 \subsection{¿Qué es la vulnerabilidad?}
-\wip{Pendiente.}
+
+El modelo de Cardano permite acuñar tokens de forma nativa, mediante políticas
+(\textit{minting policies}) que determinan quién puede acuñar o quemar tokens y
+cuántos. Esa flexibilidad las hace susceptibles a errores por falta de
+validación. Un token queda
+determinado no sólo por su policy ID, sino también por su nombre: pueden existir
+dos tokens con el mismo policy ID que difieran en el nombre. Validar únicamente el
+policy ID, o no validar el nombre ni la cantidad al acuñar, permite emitir activos
+que el programador no tenía en mente. Además, no existe una función nativa de burn:
+se usa únicamente \textit{mint}, con cantidades positivas para acuñar y negativas
+para quemar. Un error al verificar el signo puede permitir acuñar cuando se quería
+quemar, o viceversa.
 
 \subsection{¿Por qué es posible en el modelo de ejecución de Cardano?}
-\wip{Pendiente.}
+
+A diferencia de Ethereum, las vulnerabilidades no provienen de un estado mutable
+compartido, porque no lo hay, sino de lo que el validador no verifica. Un validador
+tiene que asegurarse de que transacciones que él no construye cumplan ciertos
+requisitos: todo lo que no se valide explícitamente se considera aceptable.
 
 \subsection{Ejemplo mínimo en Aiken}
-\wip{Pendiente.}
+
+\begin{lstlisting}[language=Aiken]
+validator token_unico_fragil(seed: OutputReference, token_name: ByteArray) {
+  mint(accion: Accion, policy_id: PolicyId, tx: Transaction) {
+    let cantidad = assets.quantity_of(tx.mint, policy_id, token_name) // BUG 2
+    when accion is {
+      Acunar -> {
+        let gasta_seed = list.any(tx.inputs, fn(i) { i.output_reference == seed })
+        gasta_seed && cantidad >= 1 // BUG 1
+      }
+      Quemar -> cantidad != 0 // BUG 3
+    }
+  }
+  else(_) { fail }
+}
+\end{lstlisting}
+
+Es una versión resumida de \codigo{cardano/validators/token_fragil.ak}. Debería
+emitir un único \codigo{token_name}, una sola vez, como un NFT: para acuñar hay que
+gastar el UTXO \codigo{seed}, que sólo se puede gastar una vez. El redeemer lo
+elige quien arma la transacción. Los chequeos existen, pero son incompletos:
+
+\begin{itemize}
+  \item \textbf{Cantidad (bug 1):} exige \texttt{cantidad >= 1} en vez de
+    \texttt{== 1}: con la semilla se acuñan 1000 copias del token ``único''.
+  \item \textbf{Nombre (bug 2):} \codigo{quantity_of} mira solo \codigo{token_name};
+    cualquier otro nombre bajo la misma policy se acuña sin control.
+  \item \textbf{Signo (bug 3):} al quemar exige \texttt{!= 0} en vez de
+    \texttt{< 0}: con \codigo{Quemar} se acuña sin gastar la semilla, en cualquier
+    transacción futura.
+\end{itemize}
 
 \subsection{Demostración con un test de Aiken}
-\wip{Pendiente.}
+
+Un property test define algo que debe cumplirse para cualquier transacción, no
+para una en particular como un test unitario. Acá: el token se acuña una única vez.
+
+\begin{lstlisting}[language=Aiken]
+// tx_cantidad_arbitraria: gasta la semilla y acuña q AUTH, con q != 0 arbitrario
+test prop_acunar_solo_cantidad_uno(tx via tx_cantidad_arbitraria()) {
+  !politica(Acunar, tx) || assets.quantity_of(tx.mint, policy_id, nft_name) == 1
+}
+\end{lstlisting}
+
+Aiken genera transacciones al azar y comprueba la propiedad en cada una. Contra la
+política vulnerable falla: el fuzzer encuentra un contraejemplo y lo achica hasta
+el más simple, una transacción que acuña \texttt{\{AUTH: 2\}}, que la política
+aprueba porque $2 \geq 1$. En el repo hay una propiedad igual para cada bug.
 
 \subsection{Arreglo, verificación e impacto en el uso y las ExUnits}
-\wip{Pendiente.}
+
+\textbf{Código arreglado:} \codigo{cardano/validators/token_fixed.ak}. En vez de
+\codigo{quantity_of} (la cantidad de un nombre) usa \codigo{assets.tokens} (todo lo
+que la transacción acuña o quema bajo la policy): lo que la policy no dice
+explícitamente no pasa. El cuerpo de \codigo{mint} queda:
+
+\begin{lstlisting}[language=Aiken]
+let tokens = assets.tokens(tx.mint, policy_id) |> dict.to_pairs   // FIX 2: todos los nombres
+when accion is {
+  Acunar -> {
+    let gasta_seed = list.any(tx.inputs, fn(i) { i.output_reference == seed })
+    when tokens is {   // FIX 1 y 2: un único nombre, el esperado, con cantidad 1
+      [Pair(nombre, cantidad)] -> gasta_seed && nombre == token_name && cantidad == 1
+      _ -> False
+    }
+  }
+  Quemar -> list.all(tokens, fn(Pair(_, q)) { q < 0 })   // FIX 3: todo negativo
+}
+\end{lstlisting}
+
+\textbf{Verificación.} Los tests de las dos versiones usan las mismas
+transacciones, y el resultado se da vuelta:
+
+\begin{center}
+\setlength{\tabcolsep}{6pt}
+\renewcommand{\arraystretch}{1.05}\small
+\arrayrulecolor{linea}
+\begin{tabular}{P{100mm}P{22mm}P{22mm}}
+\rowcolor{azul}
+\color{white}\bfseries Transacción
+ & \color{white}\bfseries Vulnerable
+ & \color{white}\bfseries Arreglado \\
+Con la semilla, \texttt{\{AUTH: 1000\}} & aprueba & rechaza \\
+Con la semilla, \texttt{\{AUTH: 1, ADMIN: 1\}} & aprueba & rechaza \\
+Sin la semilla, \codigo{Quemar}, \texttt{\{AUTH: 5\}} & aprueba & rechaza \\
+Sin la semilla, \codigo{Quemar}, \texttt{\{AUTH: -1, ADMIN: 1\}} & aprueba & rechaza \\
+\midrule
+Con la semilla, \texttt{\{AUTH: 1\}} (uso legítimo) & aprueba & aprueba \\
+Sin la semilla, \codigo{Quemar}, \texttt{\{AUTH: -1\}} (uso legítimo) & aprueba & aprueba \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La propiedad del inciso 4 (y las de los otros dos bugs) pasa los 100 casos contra
+la versión arreglada. \textbf{Impacto en el uso.} El arreglo prohíbe acuñar varios nombres en una misma
+transacción (por ejemplo, una colección entera de una vez) y quemar y acuñar en la
+misma transacción (por ejemplo, canjear un token viejo por uno nuevo). Para un
+token único que se emite una sola vez, ninguna de las dos cosas hace falta.
+
+\textbf{Impacto en las ExUnits.} Medido con \texttt{aiken check} (tests
+\codigo{legit_*}) y \texttt{aiken build}: el script pasa de 393 a 407 bytes
+(+14). Al acuñar, mem y cpu bajan un 2,5\,\% y un 0,6\,\% (52.765 $\to$ 51.427 y
+16,39\,M $\to$ 16,28\,M); al quemar, un 4,0\,\% y un 3,5\,\% (47.775 $\to$ 45.871 y
+13,55\,M $\to$ 13,08\,M). La construcción de la transacción es idéntica en los dos
+módulos, así que la diferencia es de la policy: con un solo nombre, recorrer la
+lista cuesta menos que \codigo{quantity_of}. El costo es prácticamente nulo.
 
 \subsection{Resultados de las herramientas antes y después del arreglo}
-\wip{Pendiente.}
+
+\begin{itemize}
+  \item \textbf{El compilador} no da ningún warning sobre \codigo{token_fragil.ak}:
+    hace exactamente lo que dice; el bug es que dice lo incorrecto.
+  \item \textbf{El checklist de la Clase 8} no la detecta: está pensado para
+    validators de \textit{spend} y no tiene ítems sobre el campo \codigo{mint}.
+  \item \textbf{Los property tests} sobre el campo \codigo{mint} la detectan, con
+    una condición: hay que escribir la especificación. La herramienta no sabe que
+    el token tenía que ser único: sólo encuentra la diferencia entre lo que
+    especificamos y lo que hace la policy.
+\end{itemize}
 
 \subsection{¿Tiene un análogo en Ethereum?}
-\wip{Pendiente.}
+
+Sí, aunque de otra forma: en Ethereum un token es un contrato con estado. La
+\textbf{cantidad} se controla con \codigo{totalSupply}, así que el análogo es un
+\codigo{mint} sin tope o sin control de acceso (cualquiera llama
+\texttt{mint(to, 1000)}). El del \textbf{nombre} es un ERC-1155 (un contrato, muchos
+\codigo{id}) cuyo \texttt{mint(id, amount)} no valida el \codigo{id}. El del
+\textbf{signo} desaparece: \codigo{_mint} y \codigo{_burn} son funciones distintas y
+las cantidades son \codigo{uint256}. La diferencia de fondo: en Ethereum la lógica
+ejecuta el cambio (el contrato escribe el balance); en Cardano la policy sólo valida
+un cambio que propone la transacción, y lo que no valida queda permitido.

@@ -1,0 +1,173 @@
+{
+  "preamble": {
+    "title": "tp/cardano",
+    "description": "TP final - C4: minting policy que no valida token name ni cantidad",
+    "version": "0.0.0",
+    "plutusVersion": "v3",
+    "compiler": {
+      "name": "Aiken",
+      "version": "v1.1.21+42babe5"
+    },
+    "license": "Apache-2.0"
+  },
+  "validators": [
+    {
+      "title": "token_fixed.token_unico_fixed.mint",
+      "redeemer": {
+        "title": "accion",
+        "schema": {
+          "$ref": "#/definitions/token_fixed~1Accion"
+        }
+      },
+      "parameters": [
+        {
+          "title": "seed",
+          "schema": {
+            "$ref": "#/definitions/cardano~1transaction~1OutputReference"
+          }
+        },
+        {
+          "title": "token_name",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        }
+      ],
+      "compiledCode": "5901940101002229800aba2aba1aab9faab9eaab9dab9a9bae002488888896600264653001300800198041804800cdc3a400130080024888966002600460126ea800e2646644b300130050018acc004c034dd5003c00a2c80722b30013370e9001000c566002601a6ea801e00516403916402c80584c966002600860166ea801a26644b3001003800c566002602200713259800801c56600266e3cdd7180700080644cdc39bad300f0014800a294100d4528201a3010003800a01e403c64660020026eb0c03cc034dd5002112cc00400629422b30013375e6020601c6ea8c04000405229462660040046022002806100f0a5089919800800801112cc00400629462b3001337106eb4c038c04000520008998010011808800c5282018403c8050c8c8cc004004dd59807980818081808180818069baa0042259800800c00e26464b30013372200c00315980099b8f00600189bab3010002802a01c8998020021809801a01c375c601c0026020002807852f5bded8c060146ea8014dd7180618051baa0038b2010180400098021baa0088a4d13656400801",
+      "hash": "10064aabbb16d100b30abc9a96f92c189a2e499557b311f2018dd8fc"
+    },
+    {
+      "title": "token_fixed.token_unico_fixed.else",
+      "redeemer": {
+        "schema": {}
+      },
+      "parameters": [
+        {
+          "title": "seed",
+          "schema": {
+            "$ref": "#/definitions/cardano~1transaction~1OutputReference"
+          }
+        },
+        {
+          "title": "token_name",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        }
+      ],
+      "compiledCode": "5901940101002229800aba2aba1aab9faab9eaab9dab9a9bae002488888896600264653001300800198041804800cdc3a400130080024888966002600460126ea800e2646644b300130050018acc004c034dd5003c00a2c80722b30013370e9001000c566002601a6ea801e00516403916402c80584c966002600860166ea801a26644b3001003800c566002602200713259800801c56600266e3cdd7180700080644cdc39bad300f0014800a294100d4528201a3010003800a01e403c64660020026eb0c03cc034dd5002112cc00400629422b30013375e6020601c6ea8c04000405229462660040046022002806100f0a5089919800800801112cc00400629462b3001337106eb4c038c04000520008998010011808800c5282018403c8050c8c8cc004004dd59807980818081808180818069baa0042259800800c00e26464b30013372200c00315980099b8f00600189bab3010002802a01c8998020021809801a01c375c601c0026020002807852f5bded8c060146ea8014dd7180618051baa0038b2010180400098021baa0088a4d13656400801",
+      "hash": "10064aabbb16d100b30abc9a96f92c189a2e499557b311f2018dd8fc"
+    },
+    {
+      "title": "token_fragil.token_unico_fragil.mint",
+      "redeemer": {
+        "title": "accion",
+        "schema": {
+          "$ref": "#/definitions/token_fragil~1Accion"
+        }
+      },
+      "parameters": [
+        {
+          "title": "seed",
+          "schema": {
+            "$ref": "#/definitions/cardano~1transaction~1OutputReference"
+          }
+        },
+        {
+          "title": "token_name",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        }
+      ],
+      "compiledCode": "5901860101002229800aba2aba1aab9faab9eaab9dab9a9bae002488888896600264653001300800198041804800cdc3a400130080024888966002600460126ea800e2646644b300130050018acc004c034dd5003c00a2c80722b30013370e9001000c566002601a6ea801e00516403916402c80584c966002600860166ea801a2b300132330010013758601e601a6ea8010896600200314a115980099baf3010300e3754602000202914a313300200230110014030807a266e2520020018a504029198009802000d28528a01440286466446600400400244b3001001801c4c8c96600266e440340062b30013371e01a0031375a60200050054039133004004301300340386eb8c038004c04000500f1919198008009bab30103011301130113011300e375400a44b3001001801c4c8c96600266e4401c0062b30013371e00e003137566022005005403d1330040043014003403c6eb8c03c004c0440050100a5eb7bdb18052000300a375400a6eb8c030c028dd5001c590080c020004c010dd5004452689b2b20041",
+      "hash": "dfaafd90580628568e9396339114c77df3701d4842751e837d24e046"
+    },
+    {
+      "title": "token_fragil.token_unico_fragil.else",
+      "redeemer": {
+        "schema": {}
+      },
+      "parameters": [
+        {
+          "title": "seed",
+          "schema": {
+            "$ref": "#/definitions/cardano~1transaction~1OutputReference"
+          }
+        },
+        {
+          "title": "token_name",
+          "schema": {
+            "$ref": "#/definitions/ByteArray"
+          }
+        }
+      ],
+      "compiledCode": "5901860101002229800aba2aba1aab9faab9eaab9dab9a9bae002488888896600264653001300800198041804800cdc3a400130080024888966002600460126ea800e2646644b300130050018acc004c034dd5003c00a2c80722b30013370e9001000c566002601a6ea801e00516403916402c80584c966002600860166ea801a2b300132330010013758601e601a6ea8010896600200314a115980099baf3010300e3754602000202914a313300200230110014030807a266e2520020018a504029198009802000d28528a01440286466446600400400244b3001001801c4c8c96600266e440340062b30013371e01a0031375a60200050054039133004004301300340386eb8c038004c04000500f1919198008009bab30103011301130113011300e375400a44b3001001801c4c8c96600266e4401c0062b30013371e00e003137566022005005403d1330040043014003403c6eb8c03c004c0440050100a5eb7bdb18052000300a375400a6eb8c030c028dd5001c590080c020004c010dd5004452689b2b20041",
+      "hash": "dfaafd90580628568e9396339114c77df3701d4842751e837d24e046"
+    }
+  ],
+  "definitions": {
+    "ByteArray": {
+      "title": "ByteArray",
+      "dataType": "bytes"
+    },
+    "Int": {
+      "dataType": "integer"
+    },
+    "cardano/transaction/OutputReference": {
+      "title": "OutputReference",
+      "description": "An `OutputReference` is a unique reference to an output on-chain. The `output_index`\n corresponds to the position in the output list of the transaction (identified by its id)\n that produced that output",
+      "anyOf": [
+        {
+          "title": "OutputReference",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": [
+            {
+              "title": "transaction_id",
+              "$ref": "#/definitions/ByteArray"
+            },
+            {
+              "title": "output_index",
+              "$ref": "#/definitions/Int"
+            }
+          ]
+        }
+      ]
+    },
+    "token_fixed/Accion": {
+      "title": "Accion",
+      "anyOf": [
+        {
+          "title": "Acunar",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": []
+        },
+        {
+          "title": "Quemar",
+          "dataType": "constructor",
+          "index": 1,
+          "fields": []
+        }
+      ]
+    },
+    "token_fragil/Accion": {
+      "title": "Accion",
+      "anyOf": [
+        {
+          "title": "Acunar",
+          "dataType": "constructor",
+          "index": 0,
+          "fields": []
+        },
+        {
+          "title": "Quemar",
+          "dataType": "constructor",
+          "index": 1,
+          "fields": []
+        }
+      ]
+    }
+  }
+}

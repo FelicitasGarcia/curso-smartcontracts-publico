@@ -1,0 +1,487 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage{lmodern}
+\usepackage{booktabs,array,colortbl}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+
+% ----- Colores (los mismos del informe) ------------------------------------
+\definecolor{azul}{HTML}{243F50}
+\definecolor{fondo}{HTML}{EDF3F6}
+\definecolor{linea}{HTML}{CBD7DE}
+\definecolor{gris}{HTML}{54636D}
+\definecolor{rojo}{HTML}{B91C1C}
+\definecolor{verde}{HTML}{16A34A}
+\definecolor{amarillo}{HTML}{FEF9C3}
+
+\usetheme{default}
+\setbeamercolor{frametitle}{fg=azul}
+\setbeamercolor{title}{fg=azul}
+\setbeamercolor{structure}{fg=azul}
+\setbeamercolor{normal text}{fg=black}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}{\color{azul}$\bullet$}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamertemplate{footline}{%
+  \hfill\textcolor{gris}{\scriptsize E6 Reentrancy · C4 Minting policy\quad\insertframenumber/\inserttotalframenumber}\hspace{1em}\vspace{0.6em}}
+
+% Recuadros
+\newcommand{\clave}[1]{%
+  \par\smallskip\colorbox{amarillo}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small #1}}\par}
+\newcommand{\demo}[1]{%
+  \par\smallskip\colorbox{verde!15}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{Demo:} \texttt{#1}}}\par}
+\newcommand{\chico}[1]{{\footnotesize\color{gris}#1}}
+
+% Separador de sección
+\newcommand{\separador}[2]{%
+  {\setbeamercolor{background canvas}{bg=azul}
+   \begin{frame}[plain]
+   \vfill\centering
+   {\color{white}\Huge\bfseries #1\par}\medskip
+   {\color{linea}\large #2\par}
+   \vfill
+   \end{frame}}}
+
+% Tablas
+\newcommand{\cabecera}{\rowcolor{azul}}
+\newcommand{\tcol}[1]{\textcolor{white}{\bfseries #1}}
+
+% ----- Código --------------------------------------------------------------
+\lstdefinelanguage{Solidity}{
+  morekeywords={pragma,solidity,contract,function,modifier,returns,return,
+    external,public,private,internal,view,uint256,bool,require,if,else,true,false},
+  sensitive=true, morecomment=[l]{//}, morestring=[b]",
+}
+\lstdefinelanguage{Aiken}{
+  morekeywords={pub,type,validator,fn,let,when,is,if,else,fail,test,via,True,False},
+  sensitive=true, morecomment=[l]{//}, morestring=[b]",
+}
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{azul}\bfseries,
+  commentstyle=\color{gris}\itshape,
+  stringstyle=\color{rojo},
+  backgroundcolor=\color{fondo},
+  frame=single, rulecolor=\color{linea},
+  columns=fullflexible, keepspaces=true, showstringspaces=false,
+  aboveskip=4pt, belowskip=4pt,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1 {É}{{\'E}}1 {¡}{{!`}}1,
+}
+
+\title{Explicá una vulnerabilidad}
+\subtitle{Ethereum E6: Reentrancy (caso Libertify)\\
+  Cardano C4: Minting policy que no valida token name ni cantidad}
+\author{Matías Eliel Waisman \and Felicitas Garcia}
+\date{}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \titlepage
+\end{frame}
+
+% ===========================================================================
+\separador{Ethereum · E6: Reentrancy}{Caso real: Libertify (2023)}
+% ===========================================================================
+
+\begin{frame}{¿Qué es?}
+  Un contrato \textbf{llama a otro contrato antes de actualizar su propio estado}.
+  El llamado aprovecha y \textbf{vuelve a entrar} a la función, que todavía ve el
+  estado viejo.
+
+  \begin{itemize}
+    \item La operación se repite más veces de las previstas.
+    \item The DAO (2016): el atacante repitió retiros antes de que se actualizara
+      su saldo.
+  \end{itemize}
+
+  \clave{\textbf{¿Por qué en Ethereum?} Las llamadas entre contratos son
+  \textbf{síncronas}. Al llamar, el contrato \textbf{cede el control} hasta que la
+  llamada vuelve, y en el medio lo pueden volver a llamar dentro de la misma
+  transacción.}
+\end{frame}
+
+\begin{frame}[fragile]{El caso real: el vault de Libertify}
+  Un vault que recibe WETH, cambia una parte por USDT y te da \textbf{participaciones}:
+  \[ \texttt{shares} = \texttt{supply} \times \texttt{value} \;/\; \texttt{nav} \]
+  \begin{itemize}
+    \item \texttt{supply}: participaciones que ya existen · \texttt{nav}: valor del
+      fondo · \texttt{value}: lo que aportás.
+    \item Para el swap, \texttt{deposit} llama al router de 1inch con un calldata
+      \textbf{que arma quien deposita}, incluido el contrato que ejecuta el swap.
+    \item El atacante pone ahí \textbf{un contrato propio} que vuelve a llamar a
+      \texttt{deposit}.
+  \end{itemize}
+  \clave{La fórmula supone que \texttt{supply} y \texttt{nav} son \textbf{del mismo
+  momento}. Con la reentrada, no lo son.}
+\end{frame}
+
+\begin{frame}[fragile]{Nuestra versión mínima: \texttt{LibertiVaultVulnerable.sol}}
+\begin{lstlisting}[language=Solidity]
+function deposit(uint256 assets, ISwapper swapper) external returns (uint256 shares) {
+    uint256 nav = getNav();                          // nav: ANTES de la llamada
+    require(weth.transferFrom(msg.sender, address(this), assets));
+    shares = _deposit(assets, swapper, nav);
+}
+
+function _deposit(uint256 assets, ISwapper swapper, uint256 nav) private returns (uint256 shares) {
+    uint256 returnAmount = _userSwap(swapper, assets / 2);   // cede el control
+    uint256 supply = totalSupply;                    // supply: DESPUÉS de la llamada
+    ...
+    shares = supply * value / nav;                   // mezcla supply nuevo con nav viejo
+    totalSupply += shares;
+    balanceOf[msg.sender] += shares;
+}
+\end{lstlisting}
+  \chico{Simplificaciones: precios fijos (1 WETH = USD 1.000), un \texttt{ISwapper}
+  en lugar del calldata de 1inch, siempre se cambia la mitad del depósito.}
+\end{frame}
+
+\begin{frame}{El ataque, con números}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=0.62cm,font=\footnotesize,
+      llam/.style={azul,thick,-{Stealth[length=2mm]}},
+      ret/.style={azul,thick,dashed,-{Stealth[length=2mm]}},
+      mal/.style={rojo,very thick,-{Stealth[length=2mm]}}]
+    \node[fill=azul,text=white,font=\bfseries\small,minimum width=2.6cm,minimum height=0.6cm] at (0,0) {Vault};
+    \node[fill=azul,text=white,font=\bfseries\small,minimum width=3.4cm,minimum height=0.6cm] at (9,0) {Atacante (swapper)};
+    \draw[gris,dashed] (0,-0.6) -- (0,-6.6);
+    \draw[gris,dashed] (9,-0.6) -- (9,-6.6);
+    \draw[llam] (9,-1.3) -- node[above]{1. \texttt{deposit(0,2 WETH)} → guarda \texttt{nav} = 1.800} (0,-1.3);
+    \draw[llam] (0,-2.4) -- node[above]{\texttt{swap()}: el vault cede el control} (9,-2.4);
+    \draw[mal] (9,-3.5) -- node[above,text=rojo,font=\bfseries\footnotesize]{2. \texttt{deposit(0,2 WETH)} otra vez: reentrada} (0,-3.5);
+    \node at (4.5,-4.2) {\scriptsize interno: \texttt{nav} = 1.900, \texttt{supply} = 90 → 9,47 participaciones};
+    \draw[ret] (0,-5.1) -- node[above]{vuelve el swap externo} (9,-5.1);
+    \node[text=rojo,align=center] at (4.5,-6.2) {\scriptsize 3. externo: \texttt{supply} = 99,47 (nuevo) pero \texttt{nav} = 1.800 (viejo)\\\scriptsize → 11,05 participaciones};
+  \end{tikzpicture}
+
+  \medskip
+  \small
+  \begin{tabular}{lrr}
+    \cabecera & \tcol{Participaciones} & \tcol{Al salir del fondo} \\
+    Dos depósitos \textbf{con} reentrada & 20,53 & \textbf{USD 608,57} \\
+    Los mismos dos depósitos, uno después del otro & 20 & USD 600 \\
+    \bottomrule
+  \end{tabular}
+
+  \smallskip
+  Los USD 8,57 los pierden los inversores que ya estaban en el fondo.
+\end{frame}
+
+\begin{frame}[fragile]{El test que lo demuestra (Foundry)}
+\begin{lstlisting}[language=Solidity]
+function swap(uint256) external {           // el contrato del atacante
+    require(msg.sender == address(vault));
+    if (!reentered) {
+        reentered = true;
+        vault.deposit(amount, this);          // reentrada
+    }
+}
+\end{lstlisting}
+  \texttt{test\_Reentrancy\_MinteaParticipacionesDeMas}: el atacante arranca con
+  USD 600 y termina con \textbf{USD 608,57} (\texttt{assertApproxEqAbs}).
+
+  \demo{cd tp/ethereum \&\& forge test --match-contract LibertiVaultVulnerable -vv}
+\end{frame}
+
+\begin{frame}[fragile]{El arreglo: un lock \texttt{nonReentrant}}
+  \begin{columns}[T]
+    \begin{column}{0.45\textwidth}
+\begin{lstlisting}[language=Solidity]
+modifier nonReentrant() {
+    require(!locked, "reentrancy");
+    locked = true;
+    _;
+    locked = false;
+}
+function deposit(...) external nonReentrant ...
+function exit() external nonReentrant ...
+\end{lstlisting}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \begin{itemize}
+        \item En \textbf{las dos} funciones: si no, un swapper podría llamar a
+          \texttt{exit} en medio del depósito de otro.
+        \item El test se da vuelta: \texttt{test\_Reentrancy\_Revierte}.
+        \item \textbf{Uso:} no encontramos un caso legítimo de reentrar desde el swap.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \bigskip
+  \centering\small
+  \begin{tabular}{lrrr}
+    \cabecera \tcol{Gas} & \tcol{Vulnerable} & \tcol{Arreglado} & \tcol{Diferencia} \\
+    Deploy & 879.520 & 960.670 & +9,2\,\% \\
+    \texttt{deposit} & 88.758 & 104.417 & \textbf{+17,6\,\%} \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{¿Lo detecta Slither?}
+  Misma salida \textbf{antes y después} del arreglo:
+
+  \medskip
+  \centering\small
+  \begin{tabular}{llp{6.2cm}}
+    \cabecera \tcol{Detector} & \tcol{Severidad} & \tcol{¿Qué es?} \\
+    \texttt{reentrancy-benign} en \texttt{\_deposit} & \textbf{baja} & el bug real, clasificado como inofensivo \\
+    \texttt{arbitrary-send-erc20} en \texttt{\_userSwap} & \textbf{alta} & ruido: no hay nada que robar \\
+    \bottomrule
+  \end{tabular}
+
+  \raggedright\normalsize
+  \begin{itemize}
+    \item En el taller (Clase 7) disparaba \texttt{reentrancy-eth} (alta). Acá no: el
+      valor desactualizado, \texttt{nav}, \textbf{no es storage} del vault. Ve el
+      síntoma, no el problema.
+    \item No tiene en cuenta el \texttt{nonReentrant} de quien llama a
+      \texttt{\_deposit}: no distingue el fix.
+  \end{itemize}
+  \clave{La herramienta le da la severidad más alta a lo irrelevante y la más baja al
+  bug real.}
+\end{frame}
+
+\begin{frame}{¿Tiene análogo en Cardano?}
+  \textbf{No.} En EUTXO cada validador comprueba, por su cuenta, una transacción cuyos
+  inputs y outputs \textbf{ya están definidos}.
+
+  \begin{itemize}
+    \item Los validadores no se llaman entre sí: no hay cadena de llamadas.
+    \item No hay ``ceder el control'' en medio de la ejecución.
+    \item No hay estado compartido que se lea en un momento y se escriba en otro.
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\separador{Cardano · C4}{Minting policy que no valida el token name ni la cantidad}
+% ===========================================================================
+
+\begin{frame}{¿Qué es?}
+  En Cardano los tokens son \textbf{nativos}. Cada familia de tokens tiene una
+  \textbf{minting policy}: un programa que decide si una transacción puede acuñarlos
+  o quemarlos.
+
+  \begin{itemize}
+    \item Un token es \textbf{(policy ID, nombre)}: una misma policy puede emitir
+      \texttt{AUTH}, \texttt{ADMIN}, \ldots
+    \item No hay \texttt{burn}: todo es \texttt{mint}, con cantidad
+      \textbf{positiva = acuñar, negativa = quemar}.
+  \end{itemize}
+
+  Una policy que no revisa \textbf{qué} se acuña deja emitir tokens fuera de las reglas:
+
+  \medskip
+  \centering\small
+  \begin{tabular}{ll}
+    \cabecera \tcol{Lo que no valida} & \tcol{Qué permite} \\
+    la \textbf{cantidad} & 1000 copias del token ``único'' \\
+    el \textbf{nombre} & otros nombres bajo la misma policy \\
+    el \textbf{signo} & usar el camino de ``quemar'' para acuñar \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+\begin{frame}{¿Por qué en EUTXO?}
+  \clave{Un validador es un \textbf{predicado sobre una transacción que él no
+  construyó}. Todo lo que no valida explícitamente, lo permite.}
+
+  \begin{itemize}
+    \item No hay estado mutable compartido: el bug no viene de ahí, sino de
+      \textbf{lo que no se verifica}.
+    \item La policy corre \textbf{una vez} por transacción para todo su policy ID, sin
+      importar cuántos nombres haya adentro.
+    \item El redeemer (\texttt{Acunar} / \texttt{Quemar}) lo elige quien arma la
+      transacción: \textbf{no garantiza} lo que la transacción hace.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Ejemplo mínimo: \texttt{token\_fragil.ak}}
+  Debería emitir \textbf{un único} \texttt{token\_name}, \textbf{una sola vez} (como
+  un NFT): para acuñar hay que gastar el UTXO \texttt{seed}.
+\begin{lstlisting}[language=Aiken,basicstyle=\ttfamily\footnotesize]
+validator token_unico_fragil(seed: OutputReference, token_name: ByteArray) {
+  mint(accion: Accion, policy_id: PolicyId, tx: Transaction) {
+    let cantidad = assets.quantity_of(tx.mint, policy_id, token_name) // BUG 2: un nombre
+    when accion is {
+      Acunar -> {
+        let gasta_seed = list.any(tx.inputs, fn(i) { i.output_reference == seed })
+        gasta_seed && cantidad >= 1 // BUG 1: >= en vez de ==
+      }
+      Quemar -> cantidad != 0 // BUG 3: no mira el signo
+    }
+  }
+  else(_) { fail }
+}
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Los ataques: transacciones que la policy aprueba}
+  En EUTXO el exploit no es un contrato: es \textbf{una transacción armada como dato}.
+  Cada PoC (forma de la Clase 9) \textbf{pasa}, y ese pase es el bug.
+
+  \medskip
+  \centering\footnotesize
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{lll}
+    \cabecera \tcol{Test} & \tcol{Transacción} & \tcol{Bug} \\
+    \texttt{poc\_acunar\_mil\_copias\_se\_aprueba} & con semilla, \texttt{\{AUTH: 1000\}} & cantidad \\
+    \texttt{poc\_acunar\_otro\_token\_name\_se\_aprueba} & con semilla, \texttt{\{AUTH: 1, ADMIN: 1\}} & nombre \\
+    \texttt{poc\_acunar\_con\_redeemer\_quemar\_se\_aprueba} & \textbf{sin} semilla, \texttt{Quemar}, \texttt{\{AUTH: 5\}} & signo \\
+    \texttt{poc\_quemar\_uno\_y\_acunar\_otro\_se\_aprueba} & sin semilla, \texttt{Quemar}, \texttt{\{AUTH: -1, ADMIN: 1\}} & signo + nombre \\
+    \bottomrule
+  \end{tabular}}
+
+  \raggedright\normalsize\medskip
+  El bug del signo es el peor: \textbf{no hace falta la semilla}, se repite para siempre.
+
+  \demo{cd tp/cardano \&\& aiken check -m poc\_}
+\end{frame}
+
+\begin{frame}[fragile]{La propiedad: para \textbf{toda} transacción}
+\begin{lstlisting}[language=Aiken,basicstyle=\ttfamily\footnotesize]
+// tx_cantidad_arbitraria: gasta la semilla y acuña q AUTH, con q != 0 arbitrario
+test prop_acunar_solo_cantidad_uno(tx via tx_cantidad_arbitraria()) {
+  !politica(Acunar, tx) || assets.quantity_of(tx.mint, policy_id, nft_name) == 1
+}
+\end{lstlisting}
+  Aiken genera transacciones al azar y busca una que rompa la propiedad.
+
+  \medskip
+  \centering\small
+  \begin{tabular}{ll}
+    \cabecera \tcol{Propiedad (una por bug)} & \tcol{Contraejemplo contra la vulnerable} \\
+    \texttt{prop\_acunar\_solo\_cantidad\_uno} & \texttt{\{AUTH: 2\}} (la aprueba porque $2 \geq 1$) \\
+    \texttt{prop\_acunar\_rechaza\_otros\_nombres} & \texttt{\{AUTH: 1, ADMIN: 1\}} \\
+    \texttt{prop\_quemar\_solo\_negativos} & \texttt{Quemar}, \texttt{\{AUTH: 1\}}, sin semilla \\
+    \bottomrule
+  \end{tabular}
+
+  \raggedright\medskip
+  \chico{En el repo están marcadas \texttt{fail once} para que \texttt{aiken check}
+  quede en verde. Sin eso, fallan con estos contraejemplos.}
+\end{frame}
+
+\begin{frame}[fragile]{El arreglo: \texttt{token\_fixed.ak}}
+  \texttt{quantity\_of} (un nombre) → \texttt{assets.tokens} (\textbf{todo} lo que se
+  acuña o quema bajo la policy). Lo que la policy no nombra, no pasa.
+\begin{lstlisting}[language=Aiken]
+let tokens = assets.tokens(tx.mint, policy_id) |> dict.to_pairs     // FIX 2
+when accion is {
+  Acunar -> {
+    let gasta_seed = list.any(tx.inputs, fn(i) { i.output_reference == seed })
+    when tokens is {
+      [Pair(nombre, cantidad)] ->                                    // FIX 1 y 2
+        gasta_seed && nombre == token_name && cantidad == 1
+      _ -> False
+    }
+  }
+  Quemar -> list.all(tokens, fn(Pair(_, q)) { q < 0 })               // FIX 3
+}
+\end{lstlisting}
+  Las \textbf{mismas} transacciones de los PoCs ahora se rechazan (\texttt{fix\_*}),
+  el uso legítimo sigue andando (\texttt{legit\_*}) y las 3 propiedades pasan los 100
+  casos.
+
+  \demo{aiken check   →   20 tests en verde}
+\end{frame}
+
+\begin{frame}{¿Cuánto cuesta el arreglo?}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{En ExUnits: casi nada}
+
+      \medskip
+      \small
+      \begin{tabular}{lrr}
+        \cabecera & \tcol{Vulnerable} & \tcol{Arreglado} \\
+        Script & 393 B & 407 B \\
+        Acuñar (mem) & 52.765 & 51.427 \\
+        Acuñar (cpu) & 16,39\,M & 16,28\,M \\
+        Quemar (mem) & 47.775 & 45.871 \\
+        Quemar (cpu) & 13,55\,M & 13,08\,M \\
+        \bottomrule
+      \end{tabular}
+
+      \medskip
+      \chico{Con un solo nombre, recorrer la lista cuesta menos que
+      \texttt{quantity\_of}.}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{En uso: prohíbe dos cosas}
+      \begin{itemize}
+        \item Acuñar \textbf{varios nombres} en una misma transacción (por ejemplo,
+          una colección entera de una vez).
+        \item \textbf{Quemar y acuñar} en la misma transacción (por ejemplo, canjear
+          un token viejo por uno nuevo).
+      \end{itemize}
+      Para un token único que se emite una sola vez, ninguna de las dos hace falta.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{¿Alguna herramienta lo detecta?}
+  \centering\small
+  \begin{tabular}{p{4.2cm}p{9cm}}
+    \cabecera \tcol{Herramienta} & \tcol{Resultado} \\
+    \textbf{Compilador} (\texttt{aiken check}) & \textbf{No:} ningún warning. El código
+      hace exactamente lo que dice; el bug es que dice lo incorrecto. \\
+    \textbf{Checklist de la Clase 8} & \textbf{No:} está pensado para validators de
+      \textit{spend}. No tiene ítems sobre el campo \texttt{mint}. \\
+    \textbf{Property tests} sobre \texttt{mint} & \textbf{Sí}, con una condición: hay
+      que escribir la especificación. \\
+    \bottomrule
+  \end{tabular}
+
+  \raggedright\normalsize\bigskip
+  \clave{La herramienta no sabe que el token tenía que ser único: \textbf{esa es
+  nuestra intención}. Sólo encuentra la diferencia entre lo que especificamos y lo
+  que hace la policy.}
+\end{frame}
+
+\begin{frame}{¿Tiene análogo en Ethereum?}
+  \textbf{Sí, pero toma otra forma:} en Ethereum el token \textbf{es} un contrato con
+  estado.
+
+  \medskip
+  \centering\small
+  \begin{tabular}{lp{10cm}}
+    \cabecera \tcol{Bug en Cardano} & \tcol{En Ethereum} \\
+    Cantidad & \texttt{mint} sin tope o sin control de acceso: cualquiera llama
+      \texttt{mint(to, 1000)}. La unicidad se chequea directo con \texttt{totalSupply}. \\
+    Nombre & ERC-1155 (un contrato, muchos \texttt{id}): un \texttt{mint(id, amount)}
+      que no valida el \texttt{id}. \\
+    Signo & \textbf{Desaparece:} \texttt{\_mint} y \texttt{\_burn} son funciones
+      distintas, y \texttt{uint256} no puede ser negativo. \\
+    \bottomrule
+  \end{tabular}
+
+  \raggedright\normalsize\bigskip
+  \clave{En Ethereum la lógica \textbf{ejecuta} el cambio. En Cardano la policy sólo
+  \textbf{valida} un cambio que propone la transacción, y lo que no valida queda
+  permitido.}
+\end{frame}
+
+\begin{frame}{Conclusión}
+  \centering\small
+  \begin{tabular}{p{2.6cm}p{5cm}p{5cm}}
+    \cabecera & \tcol{Ethereum (E6)} & \tcol{Cardano (C4)} \\
+    El bug viene de\ldots & ceder el control \textbf{en medio} de la ejecución &
+      lo que el validador \textbf{no mira} de la transacción \\
+    El exploit es\ldots & un contrato que reentra & una transacción armada como dato \\
+    La herramienta\ldots & lo ve como ``benigno'' & no lo ve sin una especificación \\
+    El fix cuesta\ldots & +17,6\,\% de gas en \texttt{deposit} & +14 bytes, y los usos
+      que prohíbe \\
+    \bottomrule
+  \end{tabular}
+
+  \vfill
+  {\large\bfseries\color{azul} Cómo se rompe un contrato depende del modelo de
+  ejecución.}
+  \vfill
+\end{frame}
+
+\end{document}

@@ -1,0 +1,22 @@
+\frametitle{El arreglo: \texttt {token\_fixed.ak}}
+\texttt{quantity\_of} (un nombre) → \texttt{assets.tokens} (\textbf{todo} lo que se
+  acuña o quema bajo la policy). Lo que la policy no nombra, no pasa.
+\begin{lstlisting}[language=Aiken]
+let tokens = assets.tokens(tx.mint, policy_id) |> dict.to_pairs     // FIX 2
+when accion is {
+  Acunar -> {
+    let gasta_seed = list.any(tx.inputs, fn(i) { i.output_reference == seed })
+    when tokens is {
+      [Pair(nombre, cantidad)] ->                                    // FIX 1 y 2
+        gasta_seed && nombre == token_name && cantidad == 1
+      _ -> False
+    }
+  }
+  Quemar -> list.all(tokens, fn(Pair(_, q)) { q < 0 })               // FIX 3
+}
+\end{lstlisting}
+  Las \textbf{mismas} transacciones de los PoCs ahora se rechazan (\texttt{fix\_*}),
+  el uso legítimo sigue andando (\texttt{legit\_*}) y las 3 propiedades pasan los 100
+  casos.
+
+  \demo{aiken check   →   20 tests en verde}

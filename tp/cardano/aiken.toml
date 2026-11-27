@@ -1,0 +1,22 @@
+name = "tp/cardano"
+version = "0.0.0"
+compiler = "v1.1.21"
+plutus = "v3"
+license = "Apache-2.0"
+description = "TP final - C4: minting policy que no valida token name ni cantidad"
+
+[repository]
+user = "tp"
+project = "cardano"
+platform = "github"
+
+# Mismas versiones que cardano/ del curso (compatibles con Aiken v1.1.21).
+[[dependencies]]
+name = "aiken-lang/stdlib"
+version = "v3.1.0"
+source = "github"
+
+[[dependencies]]
+name = "aiken-lang/fuzz"
+version = "v2.2.0"
+source = "github"
